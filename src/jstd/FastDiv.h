@@ -40,7 +40,7 @@
 // https://github.com/rubenvannieuwpoort/division-by-constant-integers/blob/master/unsigned/runtime/unsigned_division.h
 //
 // https://stackoverflow.com/questions/45353629/repeated-integer-division-by-a-runtime-constant-value
-// 
+//
 // PDF: Integer Division by Constants: Optimal Bounds
 //      https://arxiv.org/abs/2012.12369
 //
@@ -1722,7 +1722,7 @@ DivRatio32 preComputeDiv_u32(std::uint32_t divisor)
 
         // If f_err < ((2 ^ k) / d), use round up (ceil).
         multi = multi_up;
-        
+
         bool failed = false;
         if (failed01 && failed02 && failed03) {
             failed = true;
@@ -1821,7 +1821,7 @@ DivRatio32 preComputeDiv_u32_64(std::uint32_t divisor)
         // err == product_up
         std::uint32_t err = divisor - remainder;
         bool failed03 = (err >= (1u << shift));
-        
+
         // If f_err < ((2 ^ k) / d), use round up (ceil).
         multi = multi_up;
 
@@ -1923,7 +1923,7 @@ DivRatio64 preComputeDiv_u64(std::uint64_t divisor)
 
         // If f_err < ((2 ^ k) / d), use round up (ceil).
         multi = multi_up;
-        
+
         if (failed01 && failed02 && failed03) {
             // If f_err >= ((2 ^ k) / d), use round down, and add = multi_down.
             multi = multi_down;
@@ -1996,7 +1996,7 @@ DivRatio64 preComputeDiv_u64(std::uint64_t divisor)
 
         // If f_err < ((2 ^ k) / d), use round up (ceil).
         multi = multi_up;
-        
+
         if (failed01 && failed02 && failed03) {
             // If f_err >= ((2 ^ k) / d), use round down, and add = multi_down.
             multi = multi_down;

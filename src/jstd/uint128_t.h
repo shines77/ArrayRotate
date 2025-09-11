@@ -307,14 +307,9 @@ struct _uint128_t {
     }
 
     operator int32_t () const {
-#if defined(JSTD_IS_X86_64)
-        uint64_t sign_mask  = ((uint64_t)this->high & kSignMask64) >> 32;
-        uint64_t low_body32 = (this->low & kBodyMask32);
-#else
-        uint32_t sign_mask  = (uint32_t)(((uint64_t)this->high & kSignMask64) >> 32);
-        uint32_t low_body32 = (uint32_t)(this->low & kBodyMask32);
-#endif
-        return (int32_t)(sign_mask | low_body32);
+        uint32_t sign_mask32 = (uint32_t)((this->high & kSignMask64) >> 32);
+        uint32_t low_body32  = (uint32_t)((uint32_t)this->low & kBodyMask32);
+        return (int32_t)(sign_mask32 | low_body32);
     }
 
     operator uint32_t () const {

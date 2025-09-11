@@ -411,8 +411,8 @@ void fast_div_verify_fast()
 void fast_div_verify()
 {
     printf("fast_div_verify():\n\n");
-    //for (uint32_t d = 0; d < (uint32_t)jstd::kMaxDivTable; d++) {
-    for (uint32_t d = 0; d < 32; d++) {
+    for (uint32_t d = 0; d < (uint32_t)jstd::kMaxDivTable; d++) {
+    //for (uint32_t d = 0; d < 32; d++) {
         if ((d & (d - 1)) != 0) {
             uint32_t first_err = 0, errors = 0, no_errors = 0;
             uint32_t first_n = 0x7FFFFFFFul - 1000;
@@ -453,8 +453,8 @@ void fast_div_verify()
 void fast_div_verify_msvc()
 {
     printf("fast_div_verify_msvc():\n\n");
-    //for (uint32_t d = 0; d < (uint32_t)jstd::kMaxDivTable; d++) {
-    for (uint32_t d = 0; d < 32; d++) {
+    for (uint32_t d = 0; d < (uint32_t)jstd::kMaxDivTable; d++) {
+    //for (uint32_t d = 0; d < 32; d++) {
         if ((d & (d - 1)) != 0) {
             uint32_t first_err = 0, errors = 0, no_errors = 0;
             uint32_t first_n = 0x7FFFFFFFul - 1000;
