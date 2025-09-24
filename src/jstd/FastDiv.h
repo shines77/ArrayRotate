@@ -59,26 +59,26 @@ namespace jstd {
 static const std::uint32_t kMaxDivTable = 512;
 
 struct DivRatio32_v1 {
-    uint32_t mul;
+    uint32_t inverse;
     uint32_t shift;
 };
 
 struct DivRatio32 {
-    uint32_t mul;
-    uint32_t add;
+    uint32_t inverse;
+    uint32_t bias;
     uint32_t shift;
     uint32_t reserve;
 };
 
 struct DivRatio32_64 {
-    uint64_t mul;
+    uint64_t inverse;
     uint32_t shift;
     uint32_t reserve;
 };
 
 struct DivRatio64 {
-    uint64_t mul;
-    uint64_t add;
+    uint64_t inverse;
+    uint64_t bias;
     uint32_t shift;
     uint32_t reserve;
 };
@@ -1656,7 +1656,7 @@ DivRatio32_v1 preComputeDiv_u32_v1(std::uint32_t divisor)
         // Mul = |f| + 1;
         multi = (std::uint32_t)ceil(f);
     }
-    divRatio.mul = multi;
+    divRatio.inverse = multi;
     divRatio.shift = shift;
     return divRatio;
 }
@@ -1666,53 +1666,56 @@ static inline
 DivRatio32 preComputeDiv_u32(std::uint32_t divisor)
 {
     std::uint32_t shift = floorLog2<std::uint32_t>(divisor);
-    std::uint32_t multi, add = 0;
+    std::uint32_t inverse, bias = 0;
     if ((divisor & (divisor - 1)) == 0) {
         if (divisor == 0) {
-            multi = 0;
+            inverse = 0;
         }
         else if (divisor == 1) {
-            multi = 0xFFFFFFFFul;
-            add = 0xFFFFFFFFul;
+            inverse = 0xFFFFFFFFul;
+            bias = 0xFFFFFFFFul;
         }
         else {
-            multi = 1ul << (32 - shift);
+            inverse = 1ul << (32 - shift);
         }
         shift = 0;
     } else {
-        // m = 2 ^ (32 + k)
-        std::uint64_t m_64 = (std::uint64_t)1u << (32 + shift);
-        std::uint32_t multi_down = (std::uint32_t)(m_64 / divisor);
-        // Mul = |f| + 1;
-        std::uint32_t multi_up = multi_down + 1;
-        // f = m / d
-        double f = (double)multi_down + (double)(m_64 % divisor) / divisor;
+        assert(shift > 0);
+        // scale = 2 ^ (32 + k)
+        std::uint64_t scale_64 = (std::uint64_t)1u << (32 + shift);
+        std::uint32_t inverse_down = (std::uint32_t)(scale_64 / divisor);
+        // Inv_up = |f| + 1;
+        std::uint32_t inverse_up = inverse_down + 1;
+        // f = scale / d
+        double f = (double)inverse_down + (double)(scale_64 % divisor) / divisor;
 
         //
         // See: https://bbs.emath.ac.cn/thread-521-3-1.html
         //
 
-        // err = Mul - f
-        double f_err = (double)multi_up - f;
-        // maxN = | m / (d * err) |
-        double max_N = (double)m_64 / divisor / f_err;
+        // err = Inv_up - f
+        double f_err = (double)inverse_up - f;
+        assert(f_err != 0.0);
+        // maxN = | scale / (d * err) |
+        double max_N = (double)scale_64 / ((double)divisor * f_err);
         std::uint32_t maxN = (std::uint32_t)max_N;
         bool failed01 = (max_N < (double)0xFFFFFFFFul);
+        bool failed04 = f_err >= (1.0 / divisor);
 
         //
         // See: https://github.com/rubenvannieuwpoort/division-by-constant-integers/blob/master/unsigned/runtime/unsigned_division.h
         //
 
-        // product_up = Mul * d
-        std::uint32_t product_up = multi_up * divisor;
+        // product_up = Inv_up * d
+        std::uint32_t product_up = inverse_up * divisor;
         bool failed02 = (product_up > (1u << shift));
 
         //
         // See: https://stackoverflow.com/questions/45353629/repeated-integer-division-by-a-runtime-constant-value
         //
 
-        // r = m - Mul_down * d
-        std::uint32_t remainder = static_cast<std::uint32_t>(m_64) - multi_down * divisor;
+        // r = scale - Inv_down * d
+        std::uint32_t remainder = static_cast<std::uint32_t>(scale_64) - inverse_down * divisor;
         assert(divisor > remainder);
         // err == product_up
         std::uint32_t err = divisor - remainder;
@@ -1721,14 +1724,14 @@ DivRatio32 preComputeDiv_u32(std::uint32_t divisor)
         static const double kEpsilon = 0.005;
 
         // If f_err < ((2 ^ k) / d), use round up (ceil).
-        multi = multi_up;
+        inverse = inverse_up;
 
         bool failed = false;
         if (failed01 && failed02 && failed03) {
             failed = true;
         }
         else if (failed01 || failed02 || failed03) {
-            printf("divisor = %u have errors. [ multi_up = %u ]\n", divisor, multi_up);
+            printf("divisor = %u have errors. [ inverse_up = %u ]\n", divisor, inverse_up);
             printf("failed01 = %d, failed02 = %d, failed03 = %d\n\n",
                    (int)failed01, (int)failed02, (int)failed03);
             failed = true;
@@ -1736,9 +1739,9 @@ DivRatio32 preComputeDiv_u32(std::uint32_t divisor)
 
         if (failed) {
             if (version == 2) {
-                // If f_err >= ((2 ^ k) / d), use round down, and add = multi_down.
-                multi = multi_down;
-                add = multi_down;
+                // If f_err >= ((2 ^ k) / d), use round down, and add = inverse_down.
+                inverse = inverse_down;
+                bias = inverse_down;
             } else {
                 // In order to avoid the error of double precision floating-point.
                 // In fact, due to the precision of double, most of the time,
@@ -1751,16 +1754,16 @@ DivRatio32 preComputeDiv_u32(std::uint32_t divisor)
                 // The maximum value is 1.0 times.
                 if (fix_f_err > 1.0)
                     fix_f_err = 1.0;
-                // If f_err >= ((2 ^ k) / d), use round down, and add = multi_down.
-                multi = multi_down;
-                add = (std::uint32_t)((double)multi_down * fix_f_err);
+                // If f_err >= ((2 ^ k) / d), use round down, and add = inverse_down.
+                inverse = inverse_down;
+                bias = (std::uint32_t)((double)inverse_down * fix_f_err);
             }
         }
     }
 
     DivRatio32 divRatio;
-    divRatio.mul = multi;
-    divRatio.add = add;
+    divRatio.inverse = inverse;
+    divRatio.bias = bias;
     divRatio.shift = shift;
     divRatio.reserve = 0;
     return divRatio;
@@ -1770,36 +1773,36 @@ static inline
 DivRatio32 preComputeDiv_u32_64(std::uint32_t divisor)
 {
     std::uint32_t shift = floorLog2<std::uint32_t>(divisor);
-    std::uint32_t multi, add = 0;
+    std::uint32_t inverse, bias = 0;
     if ((divisor & (divisor - 1)) == 0) {
         if (divisor == 0) {
-            multi = 0;
+            inverse = 0;
         }
         else if (divisor == 1) {
-            multi = 0xFFFFFFFFul;
-            add = 0xFFFFFFFFul;
+            inverse = 0xFFFFFFFFul;
+            bias = 0xFFFFFFFFul;
         }
         else {
-            multi = 1ull << (32 - shift);
+            inverse = 1ull << (32 - shift);
         }
         shift = 0;
     } else {
-        // m = 2 ^ (32 + k)
-        std::uint64_t m_64 = (std::uint64_t)1u << (32 + shift);
-        std::uint32_t multi_down = (std::uint32_t)(m_64 / divisor);
-        // Mul = |f| + 1;
-        std::uint32_t multi_up = multi_down + 1;
-        // f = m / d
-        double f = (double)multi_down + (double)(m_64 % divisor) / divisor;
+        // scale = 2 ^ (32 + k)
+        std::uint64_t scale_64 = (std::uint64_t)1u << (32 + shift);
+        std::uint32_t inverse_down = (std::uint32_t)(scale_64 / divisor);
+        // Inv_up = |f| + 1;
+        std::uint32_t inverse_up = inverse_down + 1;
+        // f = scale / d
+        double f = (double)inverse_down + (double)(scale_64 % divisor) / divisor;
 
         //
         // See: https://bbs.emath.ac.cn/thread-521-3-1.html
         //
 
-        // err = Mul - f
-        double f_err = (double)multi_up - f;
-        // maxN = | m / (d * err) |
-        double max_N = (double)m_64 / divisor / f_err;
+        // err = Inv_up - f
+        double f_err = (double)inverse_up - f;
+        // maxN = | scale / (d * err) |
+        double max_N = (double)scale_64 / divisor / f_err;
         std::uint64_t maxN = (std::uint64_t)max_N;
         bool failed01 = (max_N < (double)0xFFFFFFFFul);
 
@@ -1807,39 +1810,39 @@ DivRatio32 preComputeDiv_u32_64(std::uint32_t divisor)
         // See: https://github.com/rubenvannieuwpoort/division-by-constant-integers/blob/master/unsigned/runtime/unsigned_division.h
         //
 
-        // product_up = Mul * d
-        std::uint32_t product_up = (std::uint32_t)multi_up * divisor;
+        // product_up = Inv_up * d
+        std::uint32_t product_up = (std::uint32_t)inverse_up * divisor;
         bool failed02 = (product_up > (1u << shift));
 
         //
         // See: https://stackoverflow.com/questions/45353629/repeated-integer-division-by-a-runtime-constant-value
         //
 
-        // r = m - Mul_down * d
-        std::uint32_t remainder = (std::uint32_t)m_64 - (std::uint32_t)multi_down * divisor;
+        // r = scale - Inv_down * d
+        std::uint32_t remainder = (std::uint32_t)scale_64 - (std::uint32_t)inverse_down * divisor;
         assert(divisor > remainder);
         // err == product_up
         std::uint32_t err = divisor - remainder;
         bool failed03 = (err >= (1u << shift));
 
         // If f_err < ((2 ^ k) / d), use round up (ceil).
-        multi = multi_up;
+        inverse = inverse_up;
 
-        m_64 = (std::uint64_t)1u << (33 + shift);
-        std::uint64_t new_multi_down = m_64 / divisor;
-        std::uint64_t new_multi_up = new_multi_down + 1;
+        scale_64 = (std::uint64_t)1u << (33 + shift);
+        std::uint64_t new_inverse_down = scale_64 / divisor;
+        std::uint64_t new_inverse_up = new_inverse_down + 1;
 
         if (failed01 && failed02 && failed03) {
             // If f_err >= ((2 ^ k) / d), use (2 * q' + 1), and shift + 1.
-            assert(new_multi_up == ((std::uint64_t)multi_down * 2 + 1));
-            multi = multi_down;
-            add = multi_down;
+            assert(new_inverse_up == ((std::uint64_t)inverse_down * 2 + 1));
+            inverse = inverse_down;
+            bias = inverse_down;
         }
         else if (failed01 || failed02 || failed03) {
-            multi = multi_down;
-            add = multi_down;
-            printf("divisor = %u have errors. [ multi_up = %u ]\n",
-                   divisor, (std::uint32_t)multi_up);
+            inverse = inverse_down;
+            bias = inverse_down;
+            printf("divisor = %u have errors. [ inverse_up = %u ]\n",
+                   divisor, (std::uint32_t)inverse_up);
             printf("failed01 = %d, failed02 = %d, failed03 = %d\n\n",
                    (int)failed01, (int)failed02, (int)failed03);
             //assert(false);
@@ -1847,8 +1850,8 @@ DivRatio32 preComputeDiv_u32_64(std::uint32_t divisor)
     }
 
     DivRatio32 divRatio;
-    divRatio.mul = multi;
-    divRatio.add = add;
+    divRatio.inverse = inverse;
+    divRatio.bias = bias;
     divRatio.shift = 32 + shift;
     divRatio.reserve = 0;
     return divRatio;
@@ -1876,27 +1879,27 @@ DivRatio64 preComputeDiv_u64(std::uint64_t divisor)
         _uint128_t shift_128 = 1;
         shift_128 <<= (64 + shift);
 
-        std::uint64_t multi_down = (std::uint64_t)(shift_128 / (_uint128_t)divisor);
-        std::uint64_t multi_up = multi_down + 1;
+        std::uint64_t inverse_down = (std::uint64_t)(shift_128 / (_uint128_t)divisor);
+        std::uint64_t inverse_up = inverse_down + 1;
 
-        // m = 2 ^ (64 + k)
-        _uint128_t m_128 = (_uint128_t)1ull << (64 + shift);
-        std::uint64_t f_multi = (std::uint64_t)(m_128 / (_uint128_t)divisor);
-        std::uint64_t f_remainder= (std::uint64_t)(m_128 % (_uint128_t)divisor);
-        // f = m / d
-        double f = (double)f_multi + (double)f_remainder / divisor;
-        // Mul = |f| + 1;
-        std::uint64_t f_multi_up = (std::uint64_t)ceil(f);
-        std::uint64_t f_multi_down = f_multi_up - 1;
+        // scale = 2 ^ (64 + k)
+        _uint128_t scale_128 = (_uint128_t)1ull << (64 + shift);
+        std::uint64_t f_inverse = (std::uint64_t)(scale_128 / (_uint128_t)divisor);
+        std::uint64_t f_remainder= (std::uint64_t)(scale_128 % (_uint128_t)divisor);
+        // f = scale / d
+        double f = (double)f_inverse + (double)f_remainder / divisor;
+        // Inv = |f| + 1;
+        std::uint64_t f_inverse_up = (std::uint64_t)ceil(f);
+        std::uint64_t f_inverse_down = f_inverse_up - 1;
 
         //
         // See: https://bbs.emath.ac.cn/thread-521-3-1.html
         //
 
-        // err = Mul - f
-        double f_err = (double)f_multi_up - f;
-        // maxN = | m / (d * err) |
-        double max_N = (double)m_128 / divisor / f_err;
+        // err = Inv - f
+        double f_err = (double)f_inverse_up - f;
+        // maxN = | scale / (d * err) |
+        double max_N = (double)scale_128 / divisor / f_err;
         std::uint64_t maxN = (std::uint64_t)max_N;
         bool failed01 = (max_N < (double)0xFFFFFFFFul);
 
@@ -1904,16 +1907,16 @@ DivRatio64 preComputeDiv_u64(std::uint64_t divisor)
         // See: https://github.com/rubenvannieuwpoort/division-by-constant-integers/blob/master/unsigned/runtime/unsigned_division.h
         //
 
-        // product_up = Mul * d
-        std::uint64_t product_up = multi_up * divisor;
+        // product_up = Inv_up * d
+        std::uint64_t product_up = inverse_up * divisor;
         bool failed02 = (product_up > (1ull << shift));
 
         //
         // See: https://stackoverflow.com/questions/45353629/repeated-integer-division-by-a-runtime-constant-value
         //
 
-        // r = m - Mul_down * d
-        std::uint64_t remainder = static_cast<std::uint64_t>(m_128) - multi_down * divisor;
+        // r = scale - Inv_down * d
+        std::uint64_t remainder = static_cast<std::uint64_t>(scale_128) - inverse_down * divisor;
         assert(divisor > remainder);
         // err == product_up
         std::uint64_t err = divisor - remainder;
@@ -1922,21 +1925,21 @@ DivRatio64 preComputeDiv_u64(std::uint64_t divisor)
         static const double kEpsilon = 0.005;
 
         // If f_err < ((2 ^ k) / d), use round up (ceil).
-        multi = multi_up;
+        multi = inverse_up;
 
         if (failed01 && failed02 && failed03) {
-            // If f_err >= ((2 ^ k) / d), use round down, and add = multi_down.
-            multi = multi_down;
-            add = multi_down;
+            // If f_err >= ((2 ^ k) / d), use round down, and add = inverse_down.
+            multi = inverse_down;
+            add = inverse_down;
         }
         else if (failed01 || failed02 || failed03) {
-            multi = multi_down;
-            add = multi_down;
-            printf("divisor = [0x%08X] %u have errors. [ multi_up = 0x%08X%08X ]\n",
+            multi = inverse_down;
+            add = inverse_down;
+            printf("divisor = [0x%08X] %u have errors. [ inverse_up = 0x%08X%08X ]\n",
                    (std::uint32_t)(divisor >> 32),
                    (std::uint32_t)(divisor & 0xFFFFFFFFul),
-                   (std::uint32_t)(multi_up >> 32),
-                   (std::uint32_t)(multi_up & 0xFFFFFFFFul));
+                   (std::uint32_t)(inverse_up >> 32),
+                   (std::uint32_t)(inverse_up & 0xFFFFFFFFul));
             printf("failed01 = %d, failed02 = %d, failed03 = %d\n\n",
                    (int)failed01, (int)failed02, (int)failed03);
             //assert(false);
@@ -1944,32 +1947,32 @@ DivRatio64 preComputeDiv_u64(std::uint64_t divisor)
 #else
         __uint128_t shift_128 = (__uint128_t)1 << (64 + shift);
         // In fact, (shift_128 % divisor) isn't equal to 0 for ever when divisor isn't a even.
-        std::uint64_t multi_up;
+        std::uint64_t inverse_up;
         if ((shift_128 % divisor) != 0)
-            multi_up = (std::uint64_t)(shift_128 / divisor) + 1;
+            inverse_up = (std::uint64_t)(shift_128 / divisor) + 1;
         else
-            multi_up = (std::uint64_t)(shift_128 / divisor);
+            inverse_up = (std::uint64_t)(shift_128 / divisor);
 
-        std::uint64_t multi_down = multi_up - 1;
+        std::uint64_t inverse_down = inverse_up - 1;
 
-        // m = 2 ^ (64 + k)
-        __uint128_t m_128 = (__uint128_t)1ull << (64 + shift);
-        std::uint64_t f_multi = (std::uint64_t)(m_128 / divisor);
-        std::uint64_t f_remainder= (std::uint64_t)(m_128 % divisor);
-        // f = m / d
-        double f = (double)f_multi + (double)f_remainder / divisor;
-        // Mul = |f| + 1;
-        std::uint64_t f_multi_up = (std::uint64_t)ceil(f);
-        std::uint64_t f_multi_down = f_multi_up - 1;
+        // scale = 2 ^ (64 + k)
+        __uint128_t scale_128 = (__uint128_t)1ull << (64 + shift);
+        std::uint64_t f_inverse = (std::uint64_t)(scale_128 / divisor);
+        std::uint64_t f_remainder= (std::uint64_t)(scale_128 % divisor);
+        // f = scale / d
+        double f = (double)f_inverse + (double)f_remainder / divisor;
+        // Inv_up = |f| + 1;
+        std::uint64_t f_inverse_up = (std::uint64_t)ceil(f);
+        std::uint64_t f_inverse_down = f_inverse_up - 1;
 
         //
         // See: https://bbs.emath.ac.cn/thread-521-3-1.html
         //
 
-        // err = Mul - f
-        double f_err = (double)f_multi_up - f;
-        // maxN = | m / (d * err) |
-        double max_N = (double)m_128 / divisor / f_err;
+        // err = Inv_up - f
+        double f_err = (double)f_inverse_up - f;
+        // maxN = | scale / (d * err) |
+        double max_N = (double)scale_128 / divisor / f_err;
         std::uint64_t maxN = (std::uint64_t)max_N;
         bool failed01 = (max_N < (double)0xFFFFFFFFul);
 
@@ -1977,16 +1980,16 @@ DivRatio64 preComputeDiv_u64(std::uint64_t divisor)
         // See: https://github.com/rubenvannieuwpoort/division-by-constant-integers/blob/master/unsigned/runtime/unsigned_division.h
         //
 
-        // product_up = Mul * d
-        std::uint64_t product_up = multi_up * divisor;
+        // product_up = Inv_up * d
+        std::uint64_t product_up = inverse_up * divisor;
         bool failed02 = (product_up > (1ull << shift));
 
         //
         // See: https://stackoverflow.com/questions/45353629/repeated-integer-division-by-a-runtime-constant-value
         //
 
-        // r = m - Mul_down * d
-        std::uint64_t remainder = static_cast<std::uint64_t>(m_128) - multi_down * divisor;
+        // r = scale - Inv_down * d
+        std::uint64_t remainder = static_cast<std::uint64_t>(scale_128) - inverse_down * divisor;
         assert(divisor > remainder);
         // err == product_up
         std::uint64_t err = divisor - remainder;
@@ -1995,21 +1998,21 @@ DivRatio64 preComputeDiv_u64(std::uint64_t divisor)
         static const double kEpsilon = 0.005;
 
         // If f_err < ((2 ^ k) / d), use round up (ceil).
-        multi = multi_up;
+        multi = inverse_up;
 
         if (failed01 && failed02 && failed03) {
-            // If f_err >= ((2 ^ k) / d), use round down, and add = multi_down.
-            multi = multi_down;
-            add = multi_down;
+            // If f_err >= ((2 ^ k) / d), use round down, and add = inverse_down.
+            multi = inverse_down;
+            add = inverse_down;
         }
         else if (failed01 || failed02 || failed03) {
-            multi = multi_down;
-            add = multi_down;
-            printf("divisor = [0x%08X] %u have errors. [ multi_up = 0x%08X%08X ]\n",
+            multi = inverse_down;
+            add = inverse_down;
+            printf("divisor = [0x%08X] %u have errors. [ inverse_up = 0x%08X%08X ]\n",
                    (std::uint32_t)(divisor >> 32),
                    (std::uint32_t)(divisor & 0xFFFFFFFFul),
-                   (std::uint32_t)(multi_up >> 32),
-                   (std::uint32_t)(multi_up & 0xFFFFFFFFul));
+                   (std::uint32_t)(inverse_up >> 32),
+                   (std::uint32_t)(inverse_up & 0xFFFFFFFFul));
             printf("failed01 = %d, failed02 = %d, failed03 = %d\n\n",
                    (int)failed01, (int)failed02, (int)failed03);
             //assert(false);
@@ -2018,8 +2021,8 @@ DivRatio64 preComputeDiv_u64(std::uint64_t divisor)
     }
 
     DivRatio64 divRatio;
-    divRatio.mul = multi;
-    divRatio.add = add;
+    divRatio.inverse = multi;
+    divRatio.bias = add;
     divRatio.shift = shift;
     divRatio.reserve = 0;
     return divRatio;
@@ -2044,7 +2047,7 @@ void genDivRatioTbl_u32_v1()
         }
         fprintf(fp, "{ /* %3u */ 0x%08X, %2u },",
                     n,
-                    divRatioTbl[n].mul,
+                    divRatioTbl[n].inverse,
                     divRatioTbl[n].shift);
         if ((n % 2) == 1) {
             fprintf(fp, "\n");
@@ -2076,8 +2079,8 @@ void genDivRatioTbl_u32_v2()
         }
         fprintf(fp, "{ /* %3u */ 0x%08X, 0x%08X, %2u, 0 },",
                     n,
-                    divRatioTbl[n].mul,
-                    divRatioTbl[n].add,
+                    divRatioTbl[n].inverse,
+                    divRatioTbl[n].bias,
                     divRatioTbl[n].shift);
         if ((n % 2) == 1) {
             fprintf(fp, "\n");
@@ -2109,8 +2112,8 @@ void genDivRatioTbl_u32()
         }
         fprintf(fp, "{ /* %3u */ 0x%08X, 0x%08X, %2u, 0 },",
                     n,
-                    divRatioTbl[n].mul,
-                    divRatioTbl[n].add,
+                    divRatioTbl[n].inverse,
+                    divRatioTbl[n].bias,
                     divRatioTbl[n].shift);
         if ((n % 2) == 1) {
             fprintf(fp, "\n");
@@ -2142,8 +2145,8 @@ void genDivRatioTbl_u32_64()
         }
         fprintf(fp, "{ /* %3u */ 0x%08X, 0x%08X, %2u, 0 },",
                     n,
-                    divRatioTbl[n].mul,
-                    divRatioTbl[n].add,
+                    divRatioTbl[n].inverse,
+                    divRatioTbl[n].bias,
                     divRatioTbl[n].shift);
         if ((n % 2) == 1) {
             fprintf(fp, "\n");
@@ -2175,10 +2178,10 @@ void genDivRatioTbl_u64()
         }
         fprintf(fp, "{ /* %3u */ 0x%08X%08Xull, 0x%08X%08Xull, %2u, 0 },",
                     n,
-                    (uint32_t)(divRatioTbl[n].mul >> 32u),
-                    (uint32_t)(divRatioTbl[n].mul & 0xFFFFFFFFul),
-                    (uint32_t)(divRatioTbl[n].add >> 32u),
-                    (uint32_t)(divRatioTbl[n].add & 0xFFFFFFFFul),
+                    (uint32_t)(divRatioTbl[n].inverse >> 32u),
+                    (uint32_t)(divRatioTbl[n].inverse & 0xFFFFFFFFul),
+                    (uint32_t)(divRatioTbl[n].bias >> 32u),
+                    (uint32_t)(divRatioTbl[n].bias & 0xFFFFFFFFul),
                     divRatioTbl[n].shift);
         if ((n % 1) == 0) {
             fprintf(fp, "\n");
@@ -2206,7 +2209,7 @@ std::uint32_t fast_div_u32_v1(std::uint32_t value, std::uint32_t divisor)
 {
     if (divisor < kMaxDivTable) {
         DivRatio32_v1 rt = div_ratio_tbl32_v1[divisor];
-        std::uint32_t result = ((std::uint32_t)(((std::uint64_t)value * rt.mul) >> 32u) >> rt.shift);
+        std::uint32_t result = ((std::uint32_t)(((std::uint64_t)value * rt.inverse) >> 32u) >> rt.shift);
         return result;
     } else {
         return (value / divisor);
@@ -2218,7 +2221,7 @@ std::uint32_t fast_div_u32_v2(std::uint32_t value, std::uint32_t divisor)
 {
     if (divisor < kMaxDivTable) {
         DivRatio32 rt = div_ratio_tbl32_v2[divisor];
-        std::uint32_t result = ((std::uint32_t)(((std::uint64_t)value * rt.mul + rt.add) >> 32u) >> rt.shift);
+        std::uint32_t result = ((std::uint32_t)(((std::uint64_t)value * rt.inverse + rt.bias) >> 32u) >> rt.shift);
         return result;
     } else {
         return (value / divisor);
@@ -2233,7 +2236,7 @@ std::uint32_t fast_div_u32(std::uint32_t value, std::uint32_t divisor)
 {
     if (divisor < kMaxDivTable) {
         DivRatio32 rt = div_ratio_tbl32_64[divisor];
-        std::uint32_t result = (std::uint32_t)(((std::uint64_t)value * rt.mul + rt.add) >> rt.shift);
+        std::uint32_t result = (std::uint32_t)(((std::uint64_t)value * rt.inverse + rt.bias) >> rt.shift);
         return result;
     } else {
         return (value / divisor);
@@ -2247,7 +2250,7 @@ std::uint32_t fast_div_u32(std::uint32_t value, std::uint32_t divisor)
 {
     if (divisor < kMaxDivTable) {
         DivRatio32 rt = div_ratio_tbl32[divisor];
-        std::uint32_t result = ((std::uint32_t)(((std::uint64_t)value * rt.mul + rt.add) >> 32u) >> rt.shift);
+        std::uint32_t result = ((std::uint32_t)(((std::uint64_t)value * rt.inverse + rt.bias) >> 32u) >> rt.shift);
         return result;
     } else {
         return (value / divisor);
@@ -2261,7 +2264,7 @@ std::uint64_t fast_div_u64(std::uint64_t value, std::uint64_t divisor)
 {
     if (divisor < kMaxDivTable) {
         DivRatio64 rt = div_ratio_tbl64[divisor];
-        std::uint64_t result = (mul_u64x64_high_ex(value, rt.mul) >> rt.shift);
+        std::uint64_t result = (mul_u64x64_high_ex(value, rt.inverse) >> rt.shift);
         return result;
     } else {
         return (value / divisor);

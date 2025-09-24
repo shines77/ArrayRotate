@@ -31,7 +31,7 @@ template <typename Integal>
 static inline
 std::uint32_t floorLog2(Integal val)
 {
-    std::uint32_t kMaxByteLen = sizeof(Integal) * 8;
+    std::uint32_t kMaxBits = sizeof(Integal) * 8;
     std::uint32_t log2_i = 0;
 
     if ((val & (val - 1)) == 0) {
@@ -42,14 +42,16 @@ std::uint32_t floorLog2(Integal val)
         return log2_i;
     }
 
+    assert(val > 0);
+
     std::size_t power2 = 1;
     do {
-        if (val > power2 && val < power2 * 2) {
+        if (val >= power2 && val < power2 * 2) {
             return log2_i;
         }
         power2 <<= 1;
         log2_i++;
-    } while (log2_i < kMaxByteLen);
+    } while (log2_i < kMaxBits);
 
     return log2_i;
 }

@@ -463,6 +463,8 @@ void fast_div_verify_msvc()
             uint32_t q0 = first_n / d;
             for (uint32_t n = first_n; n >= first_n; n += d) {
                 uint32_t max_i = ((n + d) >= first_n) ? d : ((0xFFFFFFFFul - n) + 1);
+                //if ((n + d) < first_n)
+                //    printf("d = %u, n = %u, max_i = %u\n", d, n, max_i);
                 for (uint32_t i = 0; i < max_i; i++) {
                     uint32_t q = jstd::fast_div_u32(n + i, d);
                     if (first_err == 0) {
@@ -585,6 +587,8 @@ int main(int argn, char * argv[])
 #if 0
     jstd::genDivRatioTbl();
     jstd::genModRatioTbl();
+    //::system("pause");
+    return 0;
 #endif
 
 #if 1
@@ -594,8 +598,8 @@ int main(int argn, char * argv[])
     //fast_mod_verify();
 
 #ifndef _DEBUG
-#if 1
-    //fast_div_verify_fast();
+#if 0
+    fast_div_verify_fast();
 #else
 #ifdef _MSC_VER
     fast_div_verify_msvc();

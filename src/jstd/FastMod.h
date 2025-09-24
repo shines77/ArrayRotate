@@ -36,12 +36,12 @@ namespace jstd {
 static const std::uint32_t kMaxModTable = 1024;
 
 struct ModRatio32 {
-    uint64_t mul;
+    uint64_t inverse;
 };
 
 struct ModRatio64 {
-    uint64_t mul_low;
-    uint64_t mul_high;
+    uint64_t inv_low;
+    uint64_t inv_high;
 };
 
 static const ModRatio32 mod_ratio_tbl32[kMaxModTable] = {
@@ -1625,7 +1625,7 @@ static inline
 ModRatio32 preComputeMod_u32(std::uint32_t divisor)
 {
     ModRatio32 modRatio;
-    modRatio.mul = computeMul_u32(divisor);
+    modRatio.inverse = computeMul_u32(divisor);
     return modRatio;
 }
 
@@ -1634,8 +1634,8 @@ ModRatio64 preComputeMod_u64(std::uint64_t divisor)
 {
     ModRatio64 modRatio;
     _uint128_t mul128 = computeMul_u64(divisor);
-    modRatio.mul_low = mul128.low;
-    modRatio.mul_high = mul128.high;
+    modRatio.inv_low = mul128.low;
+    modRatio.inv_high = mul128.high;
     return modRatio;
 }
 
@@ -1658,8 +1658,8 @@ void genModRatioTbl_u32()
         }
         fprintf(fp, "{ /* %3u */ 0x%08X%08Xull },",
                     n,
-                    (uint32_t)(modRatioTbl[n].mul >> 32u),
-                    (uint32_t)(modRatioTbl[n].mul & 0xFFFFFFFFul));
+                    (uint32_t)(modRatioTbl[n].inverse >> 32u),
+                    (uint32_t)(modRatioTbl[n].inverse & 0xFFFFFFFFul));
         if ((n % 2) == 1) {
             fprintf(fp, "\n");
         } else {
@@ -1690,10 +1690,10 @@ void genModRatioTbl_u64()
         }
         fprintf(fp, "{ /* %3u */ 0x%08X%08Xull, 0x%08X%08Xull },",
                     n,
-                    (uint32_t)(modRatioTbl[n].mul_low >> 32u),
-                    (uint32_t)(modRatioTbl[n].mul_low & 0xFFFFFFFFul),
-                    (uint32_t)(modRatioTbl[n].mul_high >> 32u),
-                    (uint32_t)(modRatioTbl[n].mul_high & 0xFFFFFFFFul));
+                    (uint32_t)(modRatioTbl[n].inv_low >> 32u),
+                    (uint32_t)(modRatioTbl[n].inv_low & 0xFFFFFFFFul),
+                    (uint32_t)(modRatioTbl[n].inv_high >> 32u),
+                    (uint32_t)(modRatioTbl[n].inv_high & 0xFFFFFFFFul));
         if ((n % 1) == 0) {
             fprintf(fp, "\n");
         } else {
@@ -1719,7 +1719,7 @@ std::uint32_t fast_mod_u32(std::uint32_t value, std::uint32_t divisor)
         return (value % divisor);
     } else {
         ModRatio32 rt = mod_ratio_tbl32[divisor];
-        std::uint64_t low64_bits = (std::uint64_t)value * rt.mul;
+        std::uint64_t low64_bits = (std::uint64_t)value * rt.inverse;
         std::uint32_t result = (std::uint32_t)mul_u64x32_high(low64_bits, divisor);
         return result;
     }
@@ -1732,7 +1732,7 @@ std::uint64_t fast_mod_u64(std::uint64_t value, std::uint32_t divisor)
         return (value % divisor);
     } else {
         ModRatio32 rt = mod_ratio_tbl32[divisor];
-        std::uint64_t low64_bits = value * rt.mul;
+        std::uint64_t low64_bits = value * rt.inverse;
         std::uint32_t result = (std::uint32_t)mul_u64x32_high(low64_bits, divisor);
         return result;
     }
@@ -1745,7 +1745,7 @@ std::uint64_t fast_mod_u64(std::uint64_t value, std::uint64_t divisor)
         return (value % divisor);
     } else {
         ModRatio32 rt = mod_ratio_tbl32[divisor];
-        std::uint64_t low64_bits = value * rt.mul;
+        std::uint64_t low64_bits = value * rt.inverse;
         std::uint32_t result = (std::uint32_t)mul_u64x64_high(low64_bits, divisor);
         return result;
     }
